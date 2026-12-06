@@ -20,8 +20,10 @@ license-files = [
   "src/gameoflife/legal_texts/third-party/*/*",
 ]
 dependencies = [
-  # Qt 6.12 raises the macOS wheel minimum from 13 to 14 and splits packages.
-  "PySide6>=6.11.3,<6.12",
+  # Only QtCore, QtGui, and QtWidgets are used, so install Essentials without
+  # the Addons, WebEngine, and PDF packages. Review each Qt minor release's
+  # macOS minimum before raising the upper bound.
+  "PySide6-Essentials>=6.12.1,<6.13",
   "pyobjc-core>=13.1; sys_platform == 'darwin'",
   "pyobjc-framework-Cocoa>=13.1; sys_platform == 'darwin'",
 ]

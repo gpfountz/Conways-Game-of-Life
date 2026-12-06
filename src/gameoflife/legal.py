@@ -55,8 +55,6 @@ def third_party_text() -> str:
         "third-party/PySide6/Qt-GPL-exception-1.0.txt",
         "third-party/PySide6/GFDL-1.3-no-invariants-only.txt",
         "third-party/PyObjC/LICENSE.txt",
-        "third-party/FFmpeg/COPYING.LGPLv2.1",
-        "third-party/FFmpeg/LICENSE.md",
         "third-party/Python/LICENSE",
     )
     return "\n\n".join(f"{name}\n{'=' * 72}\n{read_legal_text(name)}" for name in names)

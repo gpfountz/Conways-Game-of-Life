@@ -11,6 +11,8 @@ import runpy
 from pathlib import Path
 from typing import Any
 
+MINIMUM_MACOS: tuple[int, int] = (14, 4)
+
 
 def update_bundle(bundle: Path) -> None:
     """Create or refresh application metadata without changing its build identifier."""
@@ -32,6 +34,7 @@ def update_bundle(bundle: Path) -> None:
             "CFBundleName": "Conway's Game of Life",
             "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": version,
+            "LSMinimumSystemVersion": ".".join(map(str, MINIMUM_MACOS)),
         }
     )
     path.parent.mkdir(parents=True, exist_ok=True)

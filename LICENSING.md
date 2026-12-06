@@ -293,6 +293,73 @@ from the October 31 review; this review did not change the interpreter record.
 
 No app was built, deployed, or published.
 
+## Qt Essentials and macOS 14.4 review December 6, 2026
+
+At the owner's request the supported platform was raised from macOS 13 to
+macOS 14.4 so Qt can move to the 6.12 family, and the runtime dependency changed
+from the full `PySide6` package to `PySide6-Essentials`.
+
+| Package | Previous | Reviewed | Notes |
+| --- | --- | --- | --- |
+| PySide6 (meta-package) and PySide6_Addons | 6.11.3 | removed | The app imports only QtCore, QtGui, and QtWidgets, all in Essentials. The 6.12 meta-package would also add PySide6_WebEngine and PySide6_Pdf. |
+| PySide6_Essentials | 6.11.3 | 6.12.1 (`>=6.12.1,<6.13`) | [6.12.0](https://github.com/pyside/pyside-setup/blob/v6.12.1/doc/changelogs/changes-6.12.0) and [6.12.1](https://github.com/pyside/pyside-setup/blob/v6.12.1/doc/changelogs/changes-6.12.1) changes include QSettings/QDataStream deserialization hardening, layout ownership and double-deletion fixes, and Python 3.15 support. |
+| shiboken6 | 6.11.3 | 6.12.1 | Pinned exactly by Essentials. |
+
+Review notes:
+
+- Both wheel hashes matched official PyPI release metadata. The wheels are
+  tagged `cp310-abi3-macosx_14_0_universal2` and require Python 3.10–3.15.
+  The Qt frameworks and plugins declare a macOS 14.4 minimum, so
+  `scripts/deploy.py` now rejects releases before 14.4. The PySide6/Shiboken
+  binding modules declare macOS 26.0 (6.11.3's declared 15.0 under a macOS 13
+  tag); behavior on macOS 14–15 was not exercised.
+- The app stores only window geometry bytes in QSettings, which the new
+  deserialization restriction allows. No application code changes were needed.
+- The seven PySide6 license texts at tag v6.12.1 are byte-identical to the
+  preserved copies. FFmpeg notices were removed because FFmpeg shipped only in
+  PySide6_Addons. The Essentials and Shiboken wheels now carry SPDX/CycloneDX
+  SBOMs for the PySide6 modules; they do not inventory Qt's nested third-party
+  components, so the binary-release limitations above remain open.
+- An existing `.venv` holding the full 6.11 packages cannot be upgraded in
+  place: PySide6, PySide6_Addons, and PySide6_Essentials overwrite each other's
+  files, so removing only the superseded packages would delete Essentials files.
+  `scripts/deploy.py` now detects the full package, downloads the replacement
+  wheels first, uninstalls the Qt family, and installs from those wheels, so a
+  network failure cannot leave the environment without Qt. It then refreshes an
+  installed editable project so its metadata no longer requires `PySide6`, and
+  `--dry-run` reports the pending replacement. The app bundle's venv is always
+  created fresh, and its Info.plist now declares `LSMinimumSystemVersion` 14.4.
+
+Validation on macOS 27.2.1 (Apple Silicon) with Homebrew Python 3.14.10, in
+disposable clones:
+
+- A fresh `.[dev]` install resolved only PySide6_Essentials and shiboken6 6.12.1
+  plus PyObjC 13.1; `pip check` passed. `pytest -q`: 73 passed, three opt-in Qt
+  cases skipped; with `RUN_QT_LEGAL_TESTS=1` and `QT_QPA_PLATFORM=offscreen`,
+  all 14 life, legal, and legal-GUI cases passed.
+- `ruff check`, `mypy --strict` (17 files), `scripts/check_legal_resources.py`
+  for the checkout and the built wheel and sdist, `zsh -n` on the deployment
+  scripts, and `pip-audit -r requirements.txt` passed with no known
+  vulnerabilities.
+- The main window opened on the native cocoa platform with Qt 6.12.1, and a
+  QSettings geometry value round-tripped and restored.
+- A master-branch `.venv` with the full 6.11.3 packages was migrated by
+  `synchronize_dependencies`: only Essentials and Shiboken 6.12.1 remained,
+  `pip check` passed, and QtWidgets imported.
+- A `.venv` created with master's editable `.[dev]` install was migrated the
+  same way, and the editable project metadata was refreshed to require
+  `PySide6-Essentials`. With PyPI unreachable, the migration stopped at the
+  download step and left the full 6.11.3 packages installed and importable.
+- A real deployment to a temporary location produced a bundle with
+  PySide6_Essentials and Shiboken 6.12.1 and `LSMinimumSystemVersion` 14.4. A
+  destination reached through a symlink (for example `/var`) failed the
+  existing bundle smoke test, which compared `sys.prefix` without resolving
+  symlinks; that comparison now resolves both paths.
+- macOS 14.4–15 were not available for testing.
+
+Linux Python 3.14.6 also passed the ordinary suite, Ruff, strict mypy, the
+legal checks, and `pip-audit`.
+
 Primary references: [GPLv3](https://www.gnu.org/licenses/gpl-3.0.html),
 [SPDX GPL-3.0-only](https://spdx.org/licenses/GPL-3.0-only.html),
 [REUSE notices](https://reuse.software/tutorial/), and
