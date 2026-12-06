@@ -19,9 +19,11 @@ dependency terms. The app's **About Conway's Game of Life** dialog provides offl
 
 ## Development Run
 
-The reviewed dependencies require Python 3.11–3.14 and macOS 13 or later.
-Qt is constrained below 6.12 to retain macOS 13 wheels; its package layout and
-platform requirements need a separate review before that bound is removed.
+The reviewed dependencies require Python 3.11–3.14 and macOS 14.4 or later.
+The app installs only PySide6 Essentials (QtCore, QtGui, and QtWidgets), not the
+full PySide6 package with its Addons, WebEngine, and PDF distributions. Qt is
+constrained below 6.13 so each new Qt minor release's platform requirements are
+reviewed before it is adopted.
 PyObjC Core and Cocoa use version 13 or later, which requires Python 3.11 or later.
 From the project checkout, create a local
 virtual environment and install the dependencies:
@@ -29,6 +31,16 @@ virtual environment and install the dependencies:
 ```zsh
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -e ".[dev]"
+```
+
+An environment created before the switch to PySide6 Essentials still contains
+the full PySide6 6.11 packages, which install overlapping files. Remove the whole
+Qt family before reinstalling; `scripts/deploy.sh` does this automatically when
+it finds the full package:
+
+```zsh
+.venv/bin/python -m pip uninstall --yes PySide6 PySide6_Addons PySide6_Essentials shiboken6
 .venv/bin/python -m pip install -e ".[dev]"
 ```
 
@@ -107,7 +119,7 @@ Launch the application after a successful deployment, or choose another location
 ./scripts/deploy.sh --app-path "/path/to/Conways Game of Life.app"
 ```
 
-Use Python 3.11–3.14 on macOS 13 or later. The shell wrapper starts with
+Use Python 3.11–3.14 on macOS 14.4 or later. The shell wrapper starts with
 `.venv/bin/python` when available, otherwise `python3`; select the bootstrap
 interpreter with `DEPLOY_PYTHON=/path/to/python3 ./scripts/deploy.sh`.
 Dependency installation and building always use the checkout's `.venv/bin/python`;
