@@ -267,17 +267,29 @@ Decisions and deferrals:
 - pytest 9.2.0, Ruff 0.17.6, and mypy 2.4.1 are the latest stable releases.
   The setuptools `>=77.0.3` floor admits current 84.2.1. pip 26.3 is current.
 
-Validation:
+Validation on Apple Silicon/macOS with a fresh Homebrew Python 3.14.10
+environment (disposable clone of this change):
 
-- Wheel-only resolution from `requirements.txt` succeeded for Python 3.11 and
-  3.14 on Intel/macOS 13 and Apple Silicon/macOS 14 tags.
-- In a clean Linux Python 3.14 environment: `pytest -q` passed 64 tests with
-  three opt-in Qt cases skipped; `ruff check` and `mypy --strict` passed for
-  `src tests scripts`; `ruff format --check` flags the same five existing files;
-  `scripts/check_legal_resources.py` and `pip check` passed; `pip-audit`
-  2.10.1 against `requirements.txt` found no known vulnerabilities.
-- macOS validation of the PyObjC bridge and Qt GUI cases is recorded in the
-  pull request for this change.
+- A clean install of `.[dev]` resolved pyobjc-core/Cocoa 13.1 and
+  PySide6/Shiboken 6.11.3; `pip check` passed.
+- `pytest -q`: 64 passed, three opt-in Qt cases skipped. With
+  `RUN_QT_LEGAL_TESTS=1` and `QT_QPA_PLATFORM=offscreen`, the life, legal, and
+  legal-GUI suites passed all 14 cases.
+- `ruff check` and `mypy --strict` passed for `src tests scripts` (17 files).
+- `scripts/check_legal_resources.py` and `zsh -n` on the deployment scripts passed.
+- `import objc, Foundation` loaded the 13.1 bridge and returned the main
+  bundle. The installed `_objc.cpython-314-darwin.so` hash matches `SOURCES.json`.
+- `pip-audit` 2.10.1 against `requirements.txt` on macOS, which includes the
+  darwin-only PyObjC requirements, found no known vulnerabilities. This is a
+  point-in-time advisory lookup and does not inspect embedded native code.
+
+Additional checks in a clean Linux Python 3.14.6 environment: the same pytest,
+Ruff, mypy, and legal-resource results; `ruff format --check` flags the same
+five existing files. Wheel-only resolution from `requirements.txt` succeeded
+for Python 3.11 and 3.14 on Intel/macOS 13 and Apple Silicon/macOS 14 tags.
+
+`SOURCES.json` keeps `python_version` 3.14.8 and the matching CPython notice
+from the October 31 review; this review did not change the interpreter record.
 
 No app was built, deployed, or published.
 
