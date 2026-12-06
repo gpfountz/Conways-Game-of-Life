@@ -14,6 +14,31 @@ from pathlib import Path
 import pytest
 
 from scripts import deploy
+from scripts.bundle_metadata import update_bundle
+
+MIGRATION_STAGES: list[str] = [
+    "download",
+    "remove-superseded",
+    "offline-install",
+    "install",
+    "refresh-project",
+    "pip-check",
+]
+
+
+def pip_stage(arguments: tuple[str, ...]) -> str:
+    """Name the dependency synchronization stage that a pip command performs."""
+    if "download" in arguments:
+        return "download"
+    if "uninstall" in arguments:
+        return "remove-superseded"
+    if "--no-index" in arguments:
+        return "offline-install"
+    if "--editable" in arguments:
+        return "refresh-project"
+    if "install" in arguments:
+        return "install"
+    return "pip-check"
 
 
 def existing_bundle(path: Path, identifier: str = deploy.BUNDLE_ID) -> None:
@@ -46,7 +71,14 @@ def test_deployment_python_support(
 
 @pytest.mark.parametrize(
     ("release", "supported"),
-    [("13.6", False), ("14", False), ("14.3.1", False), ("14.4", True), ("26.1", True)],
+    [
+        ("13.6", False),
+        ("14", False),
+        ("14.3.1", False),
+        ("14.4", True),
+        ("26.1", True),
+        ("", False),
+    ],
 )
 def test_deployment_macos_support(
     monkeypatch: pytest.MonkeyPatch, release: str, supported: bool
@@ -58,8 +90,41 @@ def test_deployment_macos_support(
     if supported:
         deploy.validate_host()
     else:
-        with pytest.raises(ValueError, match="macOS 14.4"):
+        with pytest.raises(ValueError, match="macOS 14.4 or later"):
             deploy.validate_host()
+
+
+def test_bundle_declares_minimum_macos(tmp_path: Path) -> None:
+    """Finder should refuse to open the app on releases older than the Qt minimum."""
+    bundle: Path = tmp_path / "Conways Game of Life.app"
+    update_bundle(bundle)
+    metadata: dict[str, object] = plistlib.loads(
+        (bundle / "Contents/Info.plist").read_bytes()
+    )
+    assert metadata["LSMinimumSystemVersion"] == "14.4"
+
+
+def test_dry_run_reports_full_pyside6_replacement(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A preview must disclose that a real run will replace the Qt family."""
+    root: Path = tmp_path / "checkout"
+    (root / ".venv/bin").mkdir(parents=True)
+    (root / ".venv/bin/python").write_text("")
+    (root / "src/gameoflife").mkdir(parents=True)
+    (root / "src/gameoflife/__init__.py").write_text('__version__ = "1.2.3"\n')
+    monkeypatch.setattr(deploy, "ROOT", root)
+    monkeypatch.setattr(deploy, "validate_host", lambda: None)
+    monkeypatch.setattr(deploy, "installed_superseded_qt", lambda python: ["PySide6"])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["deploy.py", "--dry-run", "--app-path", str(tmp_path / "Test.app")],
+    )
+    assert deploy.main() == 0
+    assert "Would replace the full PySide6 installation" in capsys.readouterr().out
 
 
 def test_detect_install_and_update(tmp_path: Path) -> None:
@@ -300,7 +365,10 @@ def test_dependencies_and_legal_checks_precede_build(
     def command(*arguments: str, cwd: Path | None = None) -> None:
         """Check exact pip commands, including the absence of upgrade flags."""
         assert cwd == deploy.ROOT
-        if not events:
+        stage: str = pip_stage(arguments)
+        requirements: str = str(deploy.ROOT / "requirements.txt")
+        if stage == "remove-superseded":
+            assert "download" in events
             assert arguments == (
                 str(python),
                 "-m",
@@ -312,20 +380,18 @@ def test_dependencies_and_legal_checks_precede_build(
                 "PySide6_Essentials",
                 "shiboken6",
             )
-            events.append("remove-superseded")
-        elif events == ["remove-superseded"]:
+        elif stage == "install":
             assert arguments == (
                 str(python),
                 "-m",
                 "pip",
                 "install",
                 "--requirement",
-                str(deploy.ROOT / "requirements.txt"),
+                requirements,
             )
-            events.append("install")
-        else:
+        elif stage == "pip-check":
             assert arguments == (str(python), "-m", "pip", "check")
-            events.append("pip-check")
+        events.append(stage)
 
     def legal_checks() -> dict[str, bytes]:
         """Record the source integrity and legal-resource validation."""
@@ -355,7 +421,7 @@ def test_dependencies_and_legal_checks_precede_build(
     monkeypatch.setattr(deploy, "project_python", lambda: python)
     monkeypatch.setattr(deploy, "ensure_stopped", lambda bundle: None)
     monkeypatch.setattr(
-        deploy, "installed_superseded_qt", lambda interpreter: ["PySide6"]
+        deploy, "installed_distributions", lambda interpreter, names: list(names)
     )
     monkeypatch.setattr(deploy, "run", command)
     monkeypatch.setattr(deploy, "required_files", legal_checks)
@@ -365,9 +431,7 @@ def test_dependencies_and_legal_checks_precede_build(
     monkeypatch.setattr(deploy, "replace_bundle", replace)
     deploy.deploy(destination, "1.2.3")
     assert events == [
-        "remove-superseded",
-        "install",
-        "pip-check",
+        *MIGRATION_STAGES,
         "legal",
         "build",
         "prepare",
@@ -377,9 +441,7 @@ def test_dependencies_and_legal_checks_precede_build(
 
 
 @pytest.mark.parametrize("update", [False, True])
-@pytest.mark.parametrize(
-    "failure", ["remove-superseded", "install", "pip-check", "legal"]
-)
+@pytest.mark.parametrize("failure", [*MIGRATION_STAGES, "legal"])
 def test_dependency_failure_stops_before_build_and_preserves_application(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, update: bool, failure: str
 ) -> None:
@@ -396,13 +458,7 @@ def test_dependency_failure_stops_before_build_and_preserves_application(
 
     def command(*arguments: str, cwd: Path | None = None) -> None:
         """Stop at the selected dependency command without running pip."""
-        stage: str = (
-            "remove-superseded"
-            if "uninstall" in arguments
-            else "install"
-            if "install" in arguments
-            else "pip-check"
-        )
+        stage: str = pip_stage(arguments)
         events.append(stage)
         if failure == stage:
             raise subprocess.CalledProcessError(1, arguments)
@@ -419,14 +475,14 @@ def test_dependency_failure_stops_before_build_and_preserves_application(
     monkeypatch.setattr(deploy, "project_python", lambda: tmp_path / ".venv/bin/python")
     monkeypatch.setattr(deploy, "ensure_stopped", lambda bundle: None)
     monkeypatch.setattr(
-        deploy, "installed_superseded_qt", lambda interpreter: ["PySide6_Addons"]
+        deploy, "installed_distributions", lambda interpreter, names: list(names)
     )
     monkeypatch.setattr(deploy, "run", command)
     monkeypatch.setattr(deploy, "required_files", legal_checks)
     monkeypatch.setattr(deploy, "build_wheel", unexpected_build)
     with pytest.raises((subprocess.CalledProcessError, ValueError)):
         deploy.deploy(destination, "1.2.3")
-    stages: list[str] = ["remove-superseded", "install", "pip-check", "legal"]
+    stages: list[str] = [*MIGRATION_STAGES, "legal"]
     assert events == stages[: stages.index(failure) + 1]
     assert destination.exists() == update
     assert before == {

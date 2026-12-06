@@ -21,12 +21,12 @@ from uuid import uuid4
 ROOT: Path = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from scripts.bundle_metadata import update_bundle
+from scripts.bundle_metadata import MINIMUM_MACOS, update_bundle
 from scripts.check_legal_resources import check_wheel, required_files
 
 BUNDLE_ID: str = "com.greg.conwaysgameoflife"
-MINIMUM_MACOS: tuple[int, int] = (14, 4)
 SUPERSEDED_QT: tuple[str, ...] = ("PySide6", "PySide6_Addons")
+PROJECT_DISTRIBUTION: str = "conways-game-of-life"
 QT_FAMILY: tuple[str, ...] = (*SUPERSEDED_QT, "PySide6_Essentials", "shiboken6")
 LAUNCHER: str = """#!/bin/sh
 set -eu
@@ -56,8 +56,15 @@ def validate_host() -> None:
         raise ValueError("Deployment requires macOS.")
     if not (3, 11) <= sys.version_info[:2] < (3, 15):
         raise ValueError("Select Python 3.11–3.14 with DEPLOY_PYTHON.")
-    if macos_version(platform.mac_ver()[0]) < MINIMUM_MACOS:
-        raise ValueError("Deployment requires macOS 14.4 or later.")
+    minimum: str = ".".join(map(str, MINIMUM_MACOS))
+    try:
+        release: tuple[int, int] = macos_version(platform.mac_ver()[0])
+    except ValueError as error:
+        raise ValueError(
+            f"Could not determine the macOS version; macOS {minimum} or later is required."
+        ) from error
+    if release < MINIMUM_MACOS:
+        raise ValueError(f"Deployment requires macOS {minimum} or later.")
 
 
 def macos_version(release: str) -> tuple[int, int]:
@@ -66,8 +73,8 @@ def macos_version(release: str) -> tuple[int, int]:
     return int(parts[0]), int(parts[1] or 0)
 
 
-def installed_superseded_qt(python: Path) -> list[str]:
-    """Return the full PySide6 distributions installed in the selected environment."""
+def installed_distributions(python: Path, names: tuple[str, ...]) -> list[str]:
+    """Return which of the named distributions are installed for an interpreter."""
     script: str = (
         "import importlib.metadata as m, sys\n"
         "for name in sys.argv[1:]:\n"
@@ -78,7 +85,7 @@ def installed_superseded_qt(python: Path) -> list[str]:
         "    print(name)\n"
     )
     result: subprocess.CompletedProcess[str] = subprocess.run(
-        [str(python), "-I", "-c", script, *SUPERSEDED_QT],
+        [str(python), "-I", "-c", script, *names],
         cwd=ROOT,
         check=True,
         capture_output=True,
@@ -87,22 +94,57 @@ def installed_superseded_qt(python: Path) -> list[str]:
     return result.stdout.split()
 
 
-def remove_superseded_qt(python: Path) -> None:
+def installed_superseded_qt(python: Path) -> list[str]:
+    """Return the full PySide6 distributions installed in the selected environment."""
+    return installed_distributions(python, SUPERSEDED_QT)
+
+
+def remove_superseded_qt(python: Path) -> bool:
     """Replace a full PySide6 installation with a clean PySide6-Essentials one.
 
     PySide6, PySide6_Addons, and PySide6_Essentials install overlapping files in
     the PySide6 package directory. Removing only the superseded distributions
     would also delete files Essentials needs, so the whole Qt family is removed
-    and then reinstalled from requirements.txt. Environments without the full
-    package are left unchanged.
+    and then reinstalled from requirements.txt. The replacement wheels are
+    downloaded first, so a network failure cannot leave the environment without
+    Qt. Environments without the full package are left unchanged. Returns
+    whether the Qt family was replaced.
     """
     if not installed_superseded_qt(python):
-        return
-    print(
-        "Removing the full PySide6 installation before installing Essentials...",
-        flush=True,
-    )
-    run(str(python), "-m", "pip", "uninstall", "--yes", *QT_FAMILY, cwd=ROOT)
+        return False
+    requirements: str = str(ROOT / "requirements.txt")
+    with tempfile.TemporaryDirectory(prefix="conways-qt-") as directory:
+        print(
+            "Downloading PySide6-Essentials before replacing full PySide6...",
+            flush=True,
+        )
+        run(
+            str(python),
+            "-m",
+            "pip",
+            "download",
+            "--only-binary=:all:",
+            "--requirement",
+            requirements,
+            "--dest",
+            directory,
+            cwd=ROOT,
+        )
+        print("Replacing the full PySide6 installation with Essentials...", flush=True)
+        run(str(python), "-m", "pip", "uninstall", "--yes", *QT_FAMILY, cwd=ROOT)
+        run(
+            str(python),
+            "-m",
+            "pip",
+            "install",
+            "--no-index",
+            "--find-links",
+            directory,
+            "--requirement",
+            requirements,
+            cwd=ROOT,
+        )
+    return True
 
 
 def deployment_action(bundle: Path) -> str:
@@ -143,7 +185,7 @@ def project_python() -> Path:
 
 def synchronize_dependencies(python: Path) -> None:
     """Install declared requirements and validate dependencies and preserved notices."""
-    remove_superseded_qt(python)
+    replaced: bool = remove_superseded_qt(python)
     print("Installing project dependencies from requirements.txt...", flush=True)
     run(
         str(python),
@@ -154,6 +196,18 @@ def synchronize_dependencies(python: Path) -> None:
         str(ROOT / "requirements.txt"),
         cwd=ROOT,
     )
+    if replaced and installed_distributions(python, (PROJECT_DISTRIBUTION,)):
+        print("Refreshing the editable project's dependency metadata...", flush=True)
+        run(
+            str(python),
+            "-m",
+            "pip",
+            "install",
+            "--no-deps",
+            "--editable",
+            str(ROOT),
+            cwd=ROOT,
+        )
     print("Checking installed dependency consistency...", flush=True)
     run(str(python), "-m", "pip", "check", cwd=ROOT)
     print("Checking legal resources and preserved upstream hashes...", flush=True)
@@ -322,6 +376,14 @@ def main() -> int:
         )
         print(f"{action} Conway's Game of Life {version}: {bundle}", flush=True)
         if arguments.dry_run:
+            existing: Path = ROOT / ".venv/bin/python"
+            if existing.is_file() and installed_superseded_qt(existing):
+                print(
+                    "Would replace the full PySide6 installation in .venv with "
+                    "PySide6-Essentials (uninstalling PySide6, PySide6_Addons, "
+                    "PySide6_Essentials, and shiboken6 after downloading the new wheels).",
+                    flush=True,
+                )
             print(
                 "Would synchronize .venv from requirements.txt, check dependencies "
                 "and legal hashes, build, then verify and install the application.",

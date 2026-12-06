@@ -323,9 +323,33 @@ Review notes:
 - An existing `.venv` holding the full 6.11 packages cannot be upgraded in
   place: PySide6, PySide6_Addons, and PySide6_Essentials overwrite each other's
   files, so removing only the superseded packages would delete Essentials files.
-  `scripts/deploy.py` now detects the full package and uninstalls the Qt family
-  before reinstalling from `requirements.txt`. The app bundle's venv is always
-  created fresh.
+  `scripts/deploy.py` now detects the full package, downloads the replacement
+  wheels first, uninstalls the Qt family, and installs from those wheels, so a
+  network failure cannot leave the environment without Qt. It then refreshes an
+  installed editable project so its metadata no longer requires `PySide6`, and
+  `--dry-run` reports the pending replacement. The app bundle's venv is always
+  created fresh, and its Info.plist now declares `LSMinimumSystemVersion` 14.4.
+
+Validation on macOS 27.2.1 (Apple Silicon) with Homebrew Python 3.14.10, in
+disposable clones:
+
+- A fresh `.[dev]` install resolved only PySide6_Essentials and shiboken6 6.12.1
+  plus PyObjC 13.1; `pip check` passed. `pytest -q`: 73 passed, three opt-in Qt
+  cases skipped; with `RUN_QT_LEGAL_TESTS=1` and `QT_QPA_PLATFORM=offscreen`,
+  all 14 life, legal, and legal-GUI cases passed.
+- `ruff check`, `mypy --strict` (17 files), `scripts/check_legal_resources.py`
+  for the checkout and the built wheel and sdist, `zsh -n` on the deployment
+  scripts, and `pip-audit -r requirements.txt` passed with no known
+  vulnerabilities.
+- The main window opened on the native cocoa platform with Qt 6.12.1, and a
+  QSettings geometry value round-tripped and restored.
+- A master-branch `.venv` with the full 6.11.3 packages was migrated by
+  `synchronize_dependencies`: only Essentials and Shiboken 6.12.1 remained,
+  `pip check` passed, and QtWidgets imported.
+- macOS 14.4–15 were not available for testing.
+
+Linux Python 3.14.6 also passed the ordinary suite, Ruff, strict mypy, the
+legal checks, and `pip-audit`.
 
 Primary references: [GPLv3](https://www.gnu.org/licenses/gpl-3.0.html),
 [SPDX GPL-3.0-only](https://spdx.org/licenses/GPL-3.0-only.html),
