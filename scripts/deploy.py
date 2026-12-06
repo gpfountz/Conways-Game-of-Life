@@ -25,6 +25,9 @@ from scripts.bundle_metadata import update_bundle
 from scripts.check_legal_resources import check_wheel, required_files
 
 BUNDLE_ID: str = "com.greg.conwaysgameoflife"
+MINIMUM_MACOS: tuple[int, int] = (14, 4)
+SUPERSEDED_QT: tuple[str, ...] = ("PySide6", "PySide6_Addons")
+QT_FAMILY: tuple[str, ...] = (*SUPERSEDED_QT, "PySide6_Essentials", "shiboken6")
 LAUNCHER: str = """#!/bin/sh
 set -eu
 APP_CONTENTS=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -53,8 +56,53 @@ def validate_host() -> None:
         raise ValueError("Deployment requires macOS.")
     if not (3, 11) <= sys.version_info[:2] < (3, 15):
         raise ValueError("Select Python 3.11–3.14 with DEPLOY_PYTHON.")
-    if int(platform.mac_ver()[0].split(".")[0]) < 13:
-        raise ValueError("Deployment requires macOS 13 or later.")
+    if macos_version(platform.mac_ver()[0]) < MINIMUM_MACOS:
+        raise ValueError("Deployment requires macOS 14.4 or later.")
+
+
+def macos_version(release: str) -> tuple[int, int]:
+    """Return the major and minor components of a macOS release string."""
+    parts: list[str] = (release.split(".") + ["0"])[:2]
+    return int(parts[0]), int(parts[1] or 0)
+
+
+def installed_superseded_qt(python: Path) -> list[str]:
+    """Return the full PySide6 distributions installed in the selected environment."""
+    script: str = (
+        "import importlib.metadata as m, sys\n"
+        "for name in sys.argv[1:]:\n"
+        "    try:\n"
+        "        m.distribution(name)\n"
+        "    except m.PackageNotFoundError:\n"
+        "        continue\n"
+        "    print(name)\n"
+    )
+    result: subprocess.CompletedProcess[str] = subprocess.run(
+        [str(python), "-I", "-c", script, *SUPERSEDED_QT],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.split()
+
+
+def remove_superseded_qt(python: Path) -> None:
+    """Replace a full PySide6 installation with a clean PySide6-Essentials one.
+
+    PySide6, PySide6_Addons, and PySide6_Essentials install overlapping files in
+    the PySide6 package directory. Removing only the superseded distributions
+    would also delete files Essentials needs, so the whole Qt family is removed
+    and then reinstalled from requirements.txt. Environments without the full
+    package are left unchanged.
+    """
+    if not installed_superseded_qt(python):
+        return
+    print(
+        "Removing the full PySide6 installation before installing Essentials...",
+        flush=True,
+    )
+    run(str(python), "-m", "pip", "uninstall", "--yes", *QT_FAMILY, cwd=ROOT)
 
 
 def deployment_action(bundle: Path) -> str:
@@ -95,6 +143,7 @@ def project_python() -> Path:
 
 def synchronize_dependencies(python: Path) -> None:
     """Install declared requirements and validate dependencies and preserved notices."""
+    remove_superseded_qt(python)
     print("Installing project dependencies from requirements.txt...", flush=True)
     run(
         str(python),

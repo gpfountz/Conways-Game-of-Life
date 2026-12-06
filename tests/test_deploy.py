@@ -36,11 +36,29 @@ def test_deployment_python_support(
     """Reject unsupported interpreters before deployment can change an installation."""
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(sys, "version_info", version)
-    monkeypatch.setattr(platform, "mac_ver", lambda: ("13.0", ("", "", ""), ""))
+    monkeypatch.setattr(platform, "mac_ver", lambda: ("14.4", ("", "", ""), ""))
     if supported:
         deploy.validate_host()
     else:
         with pytest.raises(ValueError, match="Python 3.11–3.14"):
+            deploy.validate_host()
+
+
+@pytest.mark.parametrize(
+    ("release", "supported"),
+    [("13.6", False), ("14", False), ("14.3.1", False), ("14.4", True), ("26.1", True)],
+)
+def test_deployment_macos_support(
+    monkeypatch: pytest.MonkeyPatch, release: str, supported: bool
+) -> None:
+    """Reject macOS releases older than the Qt 6.12 frameworks' 14.4 minimum."""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "version_info", (3, 14))
+    monkeypatch.setattr(platform, "mac_ver", lambda: (release, ("", "", ""), ""))
+    if supported:
+        deploy.validate_host()
+    else:
+        with pytest.raises(ValueError, match="macOS 14.4"):
             deploy.validate_host()
 
 
@@ -287,6 +305,19 @@ def test_dependencies_and_legal_checks_precede_build(
                 str(python),
                 "-m",
                 "pip",
+                "uninstall",
+                "--yes",
+                "PySide6",
+                "PySide6_Addons",
+                "PySide6_Essentials",
+                "shiboken6",
+            )
+            events.append("remove-superseded")
+        elif events == ["remove-superseded"]:
+            assert arguments == (
+                str(python),
+                "-m",
+                "pip",
                 "install",
                 "--requirement",
                 str(deploy.ROOT / "requirements.txt"),
@@ -323,6 +354,9 @@ def test_dependencies_and_legal_checks_precede_build(
 
     monkeypatch.setattr(deploy, "project_python", lambda: python)
     monkeypatch.setattr(deploy, "ensure_stopped", lambda bundle: None)
+    monkeypatch.setattr(
+        deploy, "installed_superseded_qt", lambda interpreter: ["PySide6"]
+    )
     monkeypatch.setattr(deploy, "run", command)
     monkeypatch.setattr(deploy, "required_files", legal_checks)
     monkeypatch.setattr(deploy, "build_wheel", build)
@@ -331,6 +365,7 @@ def test_dependencies_and_legal_checks_precede_build(
     monkeypatch.setattr(deploy, "replace_bundle", replace)
     deploy.deploy(destination, "1.2.3")
     assert events == [
+        "remove-superseded",
         "install",
         "pip-check",
         "legal",
@@ -342,7 +377,9 @@ def test_dependencies_and_legal_checks_precede_build(
 
 
 @pytest.mark.parametrize("update", [False, True])
-@pytest.mark.parametrize("failure", ["install", "pip-check", "legal"])
+@pytest.mark.parametrize(
+    "failure", ["remove-superseded", "install", "pip-check", "legal"]
+)
 def test_dependency_failure_stops_before_build_and_preserves_application(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, update: bool, failure: str
 ) -> None:
@@ -359,7 +396,13 @@ def test_dependency_failure_stops_before_build_and_preserves_application(
 
     def command(*arguments: str, cwd: Path | None = None) -> None:
         """Stop at the selected dependency command without running pip."""
-        stage: str = "install" if "install" in arguments else "pip-check"
+        stage: str = (
+            "remove-superseded"
+            if "uninstall" in arguments
+            else "install"
+            if "install" in arguments
+            else "pip-check"
+        )
         events.append(stage)
         if failure == stage:
             raise subprocess.CalledProcessError(1, arguments)
@@ -375,17 +418,16 @@ def test_dependency_failure_stops_before_build_and_preserves_application(
 
     monkeypatch.setattr(deploy, "project_python", lambda: tmp_path / ".venv/bin/python")
     monkeypatch.setattr(deploy, "ensure_stopped", lambda bundle: None)
+    monkeypatch.setattr(
+        deploy, "installed_superseded_qt", lambda interpreter: ["PySide6_Addons"]
+    )
     monkeypatch.setattr(deploy, "run", command)
     monkeypatch.setattr(deploy, "required_files", legal_checks)
     monkeypatch.setattr(deploy, "build_wheel", unexpected_build)
     with pytest.raises((subprocess.CalledProcessError, ValueError)):
         deploy.deploy(destination, "1.2.3")
-    assert (
-        events
-        == ["install", "pip-check", "legal"][
-            : ["install", "pip-check", "legal"].index(failure) + 1
-        ]
-    )
+    stages: list[str] = ["remove-superseded", "install", "pip-check", "legal"]
+    assert events == stages[: stages.index(failure) + 1]
     assert destination.exists() == update
     assert before == {
         path.relative_to(destination): path.read_bytes()
@@ -394,3 +436,31 @@ def test_dependency_failure_stops_before_build_and_preserves_application(
     }
     assert not list(tmp_path.glob(".conways-deploy-*"))
     assert not list(tmp_path.glob(".*.backup-*"))
+
+
+def test_essentials_only_environment_skips_qt_removal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An environment without the full PySide6 package is synchronized in place."""
+    python: Path = tmp_path / ".venv/bin/python"
+    commands: list[tuple[str, ...]] = []
+    monkeypatch.setattr(deploy, "installed_superseded_qt", lambda interpreter: [])
+    monkeypatch.setattr(
+        deploy, "run", lambda *arguments, cwd=None: commands.append(arguments)
+    )
+    monkeypatch.setattr(deploy, "required_files", dict)
+    deploy.synchronize_dependencies(python)
+    assert [command[3] for command in commands] == ["install", "check"]
+
+
+def test_superseded_qt_detection_reports_only_installed_distributions(
+    tmp_path: Path,
+) -> None:
+    """Detection runs in the selected interpreter and names only installed packages."""
+    environment: Path = tmp_path / "venv"
+    subprocess.run(
+        [sys.executable, "-m", "venv", "--without-pip", str(environment)], check=True
+    )
+    assert deploy.installed_superseded_qt(environment / "bin/python") == []
+    found: list[str] = deploy.installed_superseded_qt(Path(sys.executable))
+    assert set(found) <= set(deploy.SUPERSEDED_QT)
