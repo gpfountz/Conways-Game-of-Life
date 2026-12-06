@@ -346,6 +346,15 @@ disposable clones:
 - A master-branch `.venv` with the full 6.11.3 packages was migrated by
   `synchronize_dependencies`: only Essentials and Shiboken 6.12.1 remained,
   `pip check` passed, and QtWidgets imported.
+- A `.venv` created with master's editable `.[dev]` install was migrated the
+  same way, and the editable project metadata was refreshed to require
+  `PySide6-Essentials`. With PyPI unreachable, the migration stopped at the
+  download step and left the full 6.11.3 packages installed and importable.
+- A real deployment to a temporary location produced a bundle with
+  PySide6_Essentials and Shiboken 6.12.1 and `LSMinimumSystemVersion` 14.4. A
+  destination reached through a symlink (for example `/var`) failed the
+  existing bundle smoke test, which compared `sys.prefix` without resolving
+  symlinks; that comparison now resolves both paths.
 - macOS 14.4–15 were not available for testing.
 
 Linux Python 3.14.6 also passed the ordinary suite, Ruff, strict mypy, the

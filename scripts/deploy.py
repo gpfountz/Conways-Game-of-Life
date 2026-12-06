@@ -40,7 +40,7 @@ from gameoflife import __version__, legal
 from gameoflife.main import MainWindow
 from Foundation import NSBundle
 assert __version__ == sys.argv[1], "Installed application version differs"
-assert Path(sys.prefix) == Path(sys.argv[2]), "Incorrect bundle environment"
+assert Path(sys.prefix).resolve() == Path(sys.argv[2]).resolve(), "Incorrect bundle environment"
 assert legal.license_text() and legal.third_party_text()
 """
 
