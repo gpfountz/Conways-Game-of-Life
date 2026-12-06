@@ -242,6 +242,57 @@ Validation on Apple Silicon/macOS with a fresh Python 3.14 environment:
 
 No app was built, deployed, or published.
 
+## Dependency review December 6, 2026
+
+Official PyPI release metadata and upstream release notes were queried during
+this review. Only the PyObjC runtime minimums changed:
+
+| Package | Previous minimum | Reviewed minimum | Relevant upstream changes |
+| --- | --- | --- | --- |
+| pyobjc-core, pyobjc-framework-Cocoa | 13.0 | 13.1 | Fixes a CGEventTap callback reference leak and a module-initialization leak in Swift object support, updates bindings for macOS 27.3, warns about the future `objc.loadBundle` *scanClasses* default (unused here), and excludes `.dSYM` files from wheels. [Changelog](https://pyobjc.readthedocs.io/en/latest/changelog.html#version-13-1). |
+
+Both CPython 3.14 universal2 wheel hashes matched official PyPI release
+metadata. Requires-Python (>=3.11), MIT terms, the `macosx_10_15_universal2`
+tag, and the bridge's arm64/x86_64 slices and macOS system-library links are
+unchanged. The v13.1 Core `License.txt` and the Cocoa wheel license are
+byte-identical to the preserved notice. `SOURCES.json` records the new wheels,
+`_objc` hash, and the Core native record count, which falls from 146 to 2
+because debug symbols are no longer shipped.
+
+Decisions and deferrals:
+
+- PySide6/Essentials/Addons/Shiboken 6.11.3 remain the newest stable 6.11
+  release. The 6.12 deferral is unchanged; 6.12.1 is now the latest 6.12
+  release and still requires macOS 14 wheels.
+- pytest 9.2.0, Ruff 0.17.6, and mypy 2.4.1 are the latest stable releases.
+  The setuptools `>=77.0.3` floor admits current 84.2.1. pip 26.3 is current.
+
+Validation on Apple Silicon/macOS with a fresh Homebrew Python 3.14.10
+environment (disposable clone of this change):
+
+- A clean install of `.[dev]` resolved pyobjc-core/Cocoa 13.1 and
+  PySide6/Shiboken 6.11.3; `pip check` passed.
+- `pytest -q`: 64 passed, three opt-in Qt cases skipped. With
+  `RUN_QT_LEGAL_TESTS=1` and `QT_QPA_PLATFORM=offscreen`, the life, legal, and
+  legal-GUI suites passed all 14 cases.
+- `ruff check` and `mypy --strict` passed for `src tests scripts` (17 files).
+- `scripts/check_legal_resources.py` and `zsh -n` on the deployment scripts passed.
+- `import objc, Foundation` loaded the 13.1 bridge and returned the main
+  bundle. The installed `_objc.cpython-314-darwin.so` hash matches `SOURCES.json`.
+- `pip-audit` 2.10.1 against `requirements.txt` on macOS, which includes the
+  darwin-only PyObjC requirements, found no known vulnerabilities. This is a
+  point-in-time advisory lookup and does not inspect embedded native code.
+
+Additional checks in a clean Linux Python 3.14.6 environment: the same pytest,
+Ruff, mypy, and legal-resource results; `ruff format --check` flags the same
+five existing files. Wheel-only resolution from `requirements.txt` succeeded
+for Python 3.11 and 3.14 on Intel/macOS 13 and Apple Silicon/macOS 14 tags.
+
+`SOURCES.json` keeps `python_version` 3.14.8 and the matching CPython notice
+from the October 31 review; this review did not change the interpreter record.
+
+No app was built, deployed, or published.
+
 Primary references: [GPLv3](https://www.gnu.org/licenses/gpl-3.0.html),
 [SPDX GPL-3.0-only](https://spdx.org/licenses/GPL-3.0-only.html),
 [REUSE notices](https://reuse.software/tutorial/), and

@@ -5,4 +5,4 @@
 
 __all__ = ["__version__"]
 
-__version__: str = "1.0.18"
+__version__: str = "1.0.20"
