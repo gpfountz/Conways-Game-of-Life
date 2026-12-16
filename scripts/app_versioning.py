@@ -433,7 +433,7 @@ def install() -> None:
     )
     driver: str = f'{command} merge "%O" "%A" "%B"'
     existing: str = setting(f"merge.{MERGE_DRIVER}.driver")
-    if existing and Path(SCRIPT).name not in existing:
+    if existing and Path(SCRIPT).stem not in existing:
         raise VersioningError(
             f"Existing merge driver {MERGE_DRIVER} is not managed here."
         )
