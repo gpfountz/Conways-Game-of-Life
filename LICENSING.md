@@ -360,6 +360,52 @@ disposable clones:
 Linux Python 3.14.6 also passed the ordinary suite, Ruff, strict mypy, the
 legal checks, and `pip-audit`.
 
+## Dependency review December 18, 2026
+
+Official PyPI release metadata and upstream release notes were queried during
+this review. Only development-tool minimums changed:
+
+| Tool | Previous minimum | Reviewed minimum | Relevant upstream changes |
+| --- | --- | --- | --- |
+| Ruff | 0.17.6 | 0.17.8 | Lexer/parser fixes (stale re-lex errors, implicit parentheses, Python 3.15 unpacking), `elif TYPE_CHECKING` recognition, formatter comment stability, escaped GitHub Actions output, several rule accuracy fixes, and 196 rule renames; default-rule set changes are preview-only. Releases [0.17.7](https://github.com/astral-sh/ruff/releases/tag/0.17.7), [0.17.8](https://github.com/astral-sh/ruff/releases/tag/0.17.8). |
+| mypy | 2.4.1 | 2.5.0 | Generic inference now uses argument and expected result types and keeps more information when joining with `Any`; adds `# mypy: ignore[code]` comments; announces removal of the legacy JSON cache. [Changelog](https://github.com/python/mypy/blob/master/CHANGELOG.md#mypy-25). |
+
+The macOS arm64 wheel hashes for Ruff 0.17.8
+(`ruff-0.17.8-py3-none-macosx_11_0_arm64.whl`) and mypy 2.5.0
+(`mypy-2.5.0-cp314-cp314-macosx_11_0_arm64.whl`) matched official PyPI release
+metadata. Both declare `License-Expression: MIT`; mypy still ships its typeshed
+license, and Requires-Python is `>=3.7` (Ruff) and `>=3.10` (mypy). Both remain
+development tools and do not change the runtime notice inventory.
+
+Decisions:
+
+- PySide6-Essentials/Shiboken 6.12.1 and PyObjC Core/Cocoa 13.1 are the latest
+  stable releases; runtime requirements are unchanged.
+- pytest 9.2.0 is current. The setuptools `>=77.0.3` floor admits current
+  84.2.1. `actions/checkout` v7.0.1 (pinned by commit) is the latest release.
+
+Validation on macOS 27 (Apple Silicon) with a fresh Homebrew Python 3.14.11
+environment in a disposable clone of this change:
+
+- A clean install of `.[dev]` resolved Ruff 0.17.8, mypy 2.5.0, pytest 9.2.0,
+  PySide6_Essentials/shiboken6 6.12.1, and PyObjC 13.1; `pip check` passed.
+- `pytest -q`: 73 passed, three opt-in Qt cases skipped. With
+  `RUN_QT_LEGAL_TESTS=1` and `QT_QPA_PLATFORM=offscreen`, the life, legal, and
+  legal-GUI suites passed all 14 cases.
+- `ruff check` and `mypy --strict` passed for `src tests scripts` (17 files).
+  `ruff format --check` flags the same five existing files; its output is
+  identical under 0.17.6 and 0.17.8.
+- `scripts/check_legal_resources.py`, `zsh -n` on the deployment scripts, and
+  `import objc, Foundation` (13.1) passed.
+- `pip-audit` 2.10.1 against `requirements.txt` found no known
+  vulnerabilities. This is a point-in-time advisory lookup and does not inspect
+  embedded native code.
+
+A clean Linux Python 3.13 environment gave the same ordinary pytest, Ruff,
+mypy, legal-resource, and `pip-audit` results.
+
+No app was built, deployed, or published.
+
 Primary references: [GPLv3](https://www.gnu.org/licenses/gpl-3.0.html),
 [SPDX GPL-3.0-only](https://spdx.org/licenses/GPL-3.0-only.html),
 [REUSE notices](https://reuse.software/tutorial/), and
